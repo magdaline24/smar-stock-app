@@ -4,31 +4,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Smart Stock - Issue Stock</title>
-    
+
     <link rel="stylesheet" href="css/style.css">
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    
-    <!-- PWA Support -->
-    <link rel="manifest" href="manifest.json">
-    <link rel="apple-touch-icon" href="images/icon-192.png">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="theme-color" content="#667eea">
-    <script src="sw-register.js"></script>
-    <script src="offline-sync.js"></script>
-    
+
     <!-- Firebase -->
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
-    
-    <!-- EmailJS -->
-    <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@3/dist/email.min.js"></script>
-    <script>
-        (function() {
-            emailjs.init("zY88iAsGDKuuwCdRa");
-        })();
-    </script>
-    
+
     <script>
         const firebaseConfig = {
             apiKey: "AIzaSyAwcI_RRe3nRS8ZLxExsyyT4PDdtv5g4kg",
@@ -39,303 +22,270 @@
             appId: "1:512981075308:web:491c04288f19aa26775f49",
             measurementId: "G-QPCK6Q566V"
         };
-
         firebase.initializeApp(firebaseConfig);
         const db = firebase.firestore();
-        console.log("🔥 Firebase connected!");
+        console.log("🔥 Firebase connected (issue-stock)");
 
         // ============================================
-        // GET CURRENT COMPANY ID
+        // HELPERS
         // ============================================
+        function getCurrentUser() {
+            try { return JSON.parse(localStorage.getItem('currentUser')) || {}; }
+            catch(e) { return {}; }
+        }
         function getCurrentCompanyId() {
-            const currentUser = JSON.parse(localStorage.getItem('currentUser'));
-            return currentUser?.companyId || 'default';
+            const u = getCurrentUser();
+            return u?.companyId || 'default';
         }
 
-        // ============================================
-        // GET PRODUCTS (FILTERED BY COMPANY)
-        // ============================================
-        async function getProducts() {
-            try {
-                const companyId = getCurrentCompanyId();
-                const snapshot = await db.collection('products')
-                    .where('companyId', '==', companyId)
-                    .get();
-                const products = [];
-                snapshot.forEach(doc => {
-                    products.push({ id: doc.id, ...doc.data() });
-                });
-                return products;
-            } catch (error) {
-                console.error("❌ Error getting products:", error);
-                return [];
-            }
-        }
-
-        // ============================================
-        // UPDATE PRODUCT QUANTITY
-        // ============================================
-        async function updateProduct(productId, data) {
-            try {
-                await db.collection('products').doc(productId).update(data);
-                console.log("✅ Product updated:", productId);
-                return true;
-            } catch (error) {
-                console.error("❌ Error updating product:", error);
-                return false;
-            }
-        }
-
-        // ============================================
-        // SAVE ISSUING RECORD
-        // ============================================
-        async function saveIssuing(data) {
-            try {
-                const docRef = await db.collection('stockIssuing').add({
-                    ...data,
-                    date: new Date().toISOString(),
-                    status: 'Pending'
-                });
-                console.log("✅ Issuing saved:", docRef.id);
-                return docRef.id;
-            } catch (error) {
-                console.error("❌ Error saving issuing:", error);
-                return null;
-            }
-        }
-
-        // ============================================
-        // GENERATE SEQUENCED REQUEST NUMBER
-        // ============================================
-        async function generateRequestNumber(department) {
-            // Define department codes
-            const deptCodes = {
-                'Kitchen': 'KIT',
-                'Store': 'STR',
-                'Office': 'OFC',
-                'Production': 'PRD',
-                'Warehouse': 'WRH',
-                'Other': 'OTH'
-            };
-
-            const prefix = deptCodes[department] || 'OTH';
-            const companyId = getCurrentCompanyId();
-
-            try {
-                // Query existing requests for this department and company to find the highest sequence
-                const snapshot = await db.collection('stockIssuing')
-                    .where('companyId', '==', companyId)
-                    .where('department', '==', department)
-                    .get();
-
-                let highestSequence = 1100; // Starting number (e.g., 1100)
-
-                snapshot.forEach(doc => {
-                    const data = doc.data();
-                    if (data.requestNumber && data.requestNumber.includes('-')) {
-                        const seqPart = parseInt(data.requestNumber.split('-')[1]);
-                        if (!isNaN(seqPart) && seqPart > highestSequence) {
-                            highestSequence = seqPart;
-                        }
-                    }
-                });
-
-                // Increment by 1
-                const newSequence = highestSequence + 1;
-                return `${prefix}-${newSequence}`;
-
-            } catch (error) {
-                console.error("Error generating request number:", error);
-                // Fallback if query fails
-                return `${prefix}-${Math.floor(Math.random() * 9000) + 1000}`;
-            }
-        }
-    </script>
-</head>
-<body>
-    <div class="form-container">
-        <div class="form-box">
-            <div class="form-header">
-                <a href="dashboard.html" class="back-btn">← Back to Dashboard</a>
-                <h1>📤 Issue Stock</h1>
-                <p>Record stock being issued</p>
-            </div>
-
-            <form id="issueStockForm">
-                <!-- Department -->
-                <div class="form-group">
-                    <label>Department *</label>
-                    <select id="issueDepartment" required>
-                        <option value="">Select department</option>
-                        <option value="Kitchen">Kitchen</option>
-                        <option value="Store">Store</option>
-                        <option value="Office">Office</option>
-                        <option value="Production">Production</option>
-                        <option value="Warehouse">Warehouse</option>
-                        <option value="Other">Other</option>
-                    </select>
-                </div>
-
-                <!-- Request Number (Auto-generated) -->
-                <div class="form-group">
-                    <label>Request Number</label>
-                    <input type="text" id="requestNumber" placeholder="Select a department first..." readonly style="background:#f0f0f0;cursor:not-allowed;">
-                    <p style="font-size:0.75rem;color:#888;margin-top:3px;">Auto-generated based on department</p>
-                </div>
-
-                <!-- Product Selector -->
-                <div class="form-group">
-                    <label>Product *</label>
-                    <select id="issueProduct" required>
-                        <option value="">Select product</option>
-                    </select>
-                </div>
-
-                <!-- Quantity and Approver -->
-                <div class="form-row">
-                    <div class="form-group">
-                        <label>Quantity Issued *</label>
-                        <input type="number" id="issueQuantity" placeholder="0" min="1" required>
-                    </div>
-                    <div class="form-group">
-                        <label>Approved By *</label>
-                        <input type="text" id="approvedBy" placeholder="Approver name" required>
-                    </div>
-                </div>
-
-                <!-- Remarks -->
-                <div class="form-group">
-                    <label>Remarks</label>
-                    <textarea id="issueRemarks" rows="2" placeholder="Add remarks..."></textarea>
-                </div>
-
-                <button type="submit" class="btn-submit">✅ Submit Issue</button>
-            </form>
-        </div>
-    </div>
-
-    <script>
         let allProducts = [];
 
         // ============================================
-        // LOAD PRODUCTS ON PAGE LOAD
+        // LOAD PRODUCTS INTO SELECT
         // ============================================
-        document.addEventListener('DOMContentLoaded', async function() {
+        async function loadProducts() {
+            const select = document.getElementById('productSelect');
+            select.innerHTML = '<option value="">Loading...</option>';
             try {
-                allProducts = await getProducts();
-                const select = document.getElementById('issueProduct');
-                
-                if (select) {
-                    select.innerHTML = '<option value="">Select product</option>';
-                    allProducts.forEach(product => {
-                        const option = document.createElement('option');
-                        option.value = product.id;
-                        option.textContent = `${product.name} (${product.quantity || 0} in stock)`;
-                        option.dataset.qty = product.quantity || 0;
-                        select.appendChild(option);
-                    });
+                const companyId = getCurrentCompanyId();
+                const snap = await db.collection('products')
+                    .where('companyId', '==', companyId)
+                    .get();
+                allProducts = [];
+                snap.forEach(doc => allProducts.push({ id: doc.id, ...doc.data() }));
+                allProducts.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+
+                if (allProducts.length === 0) {
+                    select.innerHTML = '<option value="">No products found</option>';
+                    return;
                 }
-            } catch (error) {
-                console.error('Error loading products:', error);
-                alert('❌ Error loading products. Please refresh the page.');
+
+                select.innerHTML = '<option value="">-- Select Product --</option>' +
+                    allProducts.map(p => {
+                        const qty = p.quantity || 0;
+                        return `<option value="${p.id}" data-qty="${qty}" data-name="${(p.name || '').replace(/"/g,'')}">
+                            ${p.name || 'Unnamed'} — Qty: ${qty}
+                        </option>`;
+                    }).join('');
+            } catch (err) {
+                console.error('Error loading products:', err);
+                select.innerHTML = '<option value="">Error loading products</option>';
             }
-        });
+        }
 
         // ============================================
-        // AUTO-GENERATE REQUEST NUMBER ON DEPARTMENT CHANGE
+        // SHOW AVAILABLE QTY WHEN PRODUCT CHANGES
         // ============================================
-        document.getElementById('issueDepartment').addEventListener('change', async function() {
-            const department = this.value;
-            const requestNumberField = document.getElementById('requestNumber');
-
-            if (department) {
-                requestNumberField.value = '⏳ Generating...';
-                const generatedNumber = await generateRequestNumber(department);
-                requestNumberField.value = generatedNumber;
-            } else {
-                requestNumberField.value = '';
-            }
-        });
+        function onProductChange() {
+            const sel = document.getElementById('productSelect');
+            const opt = sel.options[sel.selectedIndex];
+            const avail = opt ? Number(opt.dataset.qty || 0) : 0;
+            document.getElementById('availableQty').textContent = avail;
+            document.getElementById('quantity').max = avail;
+        }
 
         // ============================================
-        // HANDLE FORM SUBMISSION
+        // GENERATE ISSUE ID
         // ============================================
-        document.getElementById('issueStockForm').addEventListener('submit', async function(e) {
+        function generateIssueId() {
+            const d = new Date();
+            const pad = n => String(n).padStart(2, '0');
+            const stamp = `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+            return 'ISS-' + stamp;
+        }
+
+        // ============================================
+        // SUBMIT ISSUE
+        // ============================================
+        async function submitIssue(e) {
             e.preventDefault();
-
-            const department = document.getElementById('issueDepartment').value;
-            const requestNumber = document.getElementById('requestNumber').value;
-            const productId = document.getElementById('issueProduct').value;
-            const qty = parseInt(document.getElementById('issueQuantity').value);
-            const approvedBy = document.getElementById('approvedBy').value;
-            const remarks = document.getElementById('issueRemarks').value;
+            const user = getCurrentUser();
             const companyId = getCurrentCompanyId();
 
-            // Validation
-            if (!department || !productId || !qty || !approvedBy) {
-                alert('❌ Please fill in all required fields');
-                return;
-            }
+            const productId = document.getElementById('productSelect').value;
+            const quantity = Number(document.getElementById('quantity').value);
+            const department = document.getElementById('department').value.trim();
+            const requestedBy = document.getElementById('requestedBy').value.trim();
+            const approvedBy = document.getElementById('approvedBy').value.trim();
+            const date = document.getElementById('issueDate').value;
+            const remarks = document.getElementById('remarks').value.trim();
 
-            if (!requestNumber || requestNumber === '⏳ Generating...') {
-                alert('❌ Request number is still generating. Please wait a moment.');
-                return;
-            }
+            if (!productId) { alert('⚠️ Please select a product.'); return; }
+            if (!quantity || quantity <= 0) { alert('⚠️ Quantity must be greater than 0.'); return; }
+            if (!department) { alert('⚠️ Department is required.'); return; }
+            if (!requestedBy) { alert('⚠️ Requested By is required.'); return; }
+            if (!approvedBy) { alert('⚠️ Approved By is required.'); return; }
+            if (!date) { alert('⚠️ Date is required.'); return; }
 
             const product = allProducts.find(p => p.id === productId);
-            if (!product) {
-                alert('❌ Product not found');
+            if (!product) { alert('❌ Product not found.'); return; }
+
+            const currentQty = Number(product.quantity || 0);
+            if (quantity > currentQty) {
+                alert(`❌ Insufficient stock. Available: ${currentQty}, requested: ${quantity}.`);
                 return;
             }
 
-            if (qty > (product.quantity || 0)) {
-                alert(`❌ Not enough stock! Available: ${product.quantity || 0}`);
-                return;
-            }
+            const issueId = generateIssueId();
+            const confirmMsg = `Confirm issue?\n\nProduct: ${product.name}\nQuantity: ${quantity}\nDepartment: ${department}\nAvailable before: ${currentQty}\nAvailable after: ${currentQty - quantity}`;
+            if (!confirm(confirmMsg)) return;
 
-            // Proceed with issuing
+            const submitBtn = document.getElementById('submitBtn');
+            submitBtn.disabled = true;
+            submitBtn.textContent = '⏳ Processing...';
+
             try {
-                // 1. Save issuing record
-                await saveIssuing({
-                    department: department,
-                    requestNumber: requestNumber,
+                const issueData = {
+                    issueId,
+                    productId,
                     product: product.name,
-                    productId: productId,
-                    quantity: qty,
-                    approvedBy: approvedBy,
-                    remarks: remarks,
-                    issuedBy: JSON.parse(localStorage.getItem('currentUser'))?.name || 'System',
-                    companyId: companyId
+                    quantity,
+                    department,
+                    requestedBy,
+                    approvedBy,
+                    date,
+                    remarks: remarks || '',
+                    companyId,
+                    issuedBy: user.name || user.email || 'System',
+                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                };
+
+                // 1) Save issue
+                await db.collection('issues').add(issueData);
+
+                // 2) Deduct from inventory
+                await db.collection('products').doc(productId).update({
+                    quantity: currentQty - quantity,
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
 
-                // 2. Deduct product quantity
-                const newQty = (product.quantity || 0) - qty;
-                await updateProduct(productId, { quantity: newQty });
+                alert(`✅ Stock issued successfully!\nIssue ID: ${issueId}\nNew remaining qty: ${currentQty - quantity}`);
 
-                // 3. Show success
-                alert(`✅ Stock issued successfully!\n\n📦 Product: ${product.name}\n📊 Quantity: ${qty}\n🏢 Department: ${department}\n🔢 Request #: ${requestNumber}\n\n🔄 Inventory updated! Remaining stock: ${newQty}`);
-                
-                // 4. Reset form
-                this.reset();
-                document.getElementById('requestNumber').value = '';
-                
-                // 5. Reload products to reflect new quantities
-                allProducts = await getProducts();
-                const select = document.getElementById('issueProduct');
-                select.innerHTML = '<option value="">Select product</option>';
-                allProducts.forEach(product => {
-                    const option = document.createElement('option');
-                    option.value = product.id;
-                    option.textContent = `${product.name} (${product.quantity || 0} in stock)`;
-                    option.dataset.qty = product.quantity || 0;
-                    select.appendChild(option);
-                });
+                // Reset form
+                document.getElementById('issueForm').reset();
+                document.getElementById('availableQty').textContent = '0';
+                await loadProducts();
 
-            } catch (error) {
-                console.error('Error issuing stock:', error);
-                alert('❌ Error issuing stock. Please try again.');
+            } catch (err) {
+                console.error('❌ Error issuing stock:', err);
+                alert('❌ Failed to issue stock: ' + (err.message || err));
+            } finally {
+                submitBtn.disabled = false;
+                submitBtn.textContent = '📤 Issue Stock';
             }
+        }
+
+        // ============================================
+        // INIT
+        // ============================================
+        document.addEventListener('DOMContentLoaded', function() {
+            const today = new Date().toISOString().split('T')[0];
+            document.getElementById('issueDate').value = today;
+            document.getElementById('issueIdPreview').textContent = generateIssueId();
+
+            const user = getCurrentUser();
+            if (user.name) document.getElementById('requestedBy').value = user.name;
+            if (user.name) document.getElementById('approvedBy').value = user.name;
+
+            loadProducts();
         });
     </script>
+</head>
+<body>
+    <div class="form-container" style="max-width:100%;padding:10px;">
+        <div class="form-box" style="max-width:100%;padding:15px;">
+            <div class="form-header">
+                <a href="dashboard.html" class="back-btn">← Back</a>
+                <h1>📤 Issue Stock</h1>
+                <p>Record department / user issues. Inventory is deducted automatically.</p>
+            </div>
+
+            <form id="issueForm" onsubmit="submitIssue(event)">
+                <div style="background:#f8f9ff;border-radius:12px;padding:15px;margin-bottom:15px;">
+                    <h3 style="margin-bottom:10px;">🧾 Issue Details</h3>
+
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">
+                        <div>
+                            <label style="font-size:0.85rem;font-weight:500;">Issue ID (auto)</label>
+                            <input type="text" id="issueIdPreview" readonly
+                                   style="width:100%;padding:8px;border:2px solid #e0e0e0;border-radius:8px;font-family:'Poppins',sans-serif;background:#fff;">
+                        </div>
+
+                        <div>
+                            <label style="font-size:0.85rem;font-weight:500;">Product <span style="color:#ef4444;">*</span></label>
+                            <select id="productSelect" onchange="onProductChange()" required
+                                    style="width:100%;padding:8px;border:2px solid #e0e0e0;border-radius:8px;font-family:'Poppins',sans-serif;">
+                                <option value="">Loading...</option>
+                            </select>
+                            <small style="color:#888;">Available: <strong id="availableQty">0</strong></small>
+                        </div>
+
+                        <div>
+                            <label style="font-size:0.85rem;font-weight:500;">Quantity Issued <span style="color:#ef4444;">*</span></label>
+                            <input type="number" id="quantity" min="1" required
+                                   style="width:100%;padding:8px;border:2px solid #e0e0e0;border-radius:8px;font-family:'Poppins',sans-serif;">
+                        </div>
+
+                        <div>
+                            <label style="font-size:0.85rem;font-weight:500;">Department <span style="color:#ef4444;">*</span></label>
+                            <input type="text" id="department" list="departmentList" required placeholder="e.g. Finance"
+                                   style="width:100%;padding:8px;border:2px solid #e0e0e0;border-radius:8px;font-family:'Poppins',sans-serif;">
+                            <datalist id="departmentList">
+                                <option value="Administration">
+                                <option value="Finance">
+                                <option value="HR">
+                                <option value="IT">
+                                <option value="Sales">
+                                <option value="Marketing">
+                                <option value="Operations">
+                                <option value="Production">
+                                <option value="Warehouse">
+                                <option value="Other">
+                            </datalist>
+                        </div>
+
+                        <div>
+                            <label style="font-size:0.85rem;font-weight:500;">Requested By <span style="color:#ef4444;">*</span></label>
+                            <input type="text" id="requestedBy" required
+                                   style="width:100%;padding:8px;border:2px solid #e0e0e0;border-radius:8px;font-family:'Poppins',sans-serif;">
+                        </div>
+
+                        <div>
+                            <label style="font-size:0.85rem;font-weight:500;">Approved By <span style="color:#ef4444;">*</span></label>
+                            <input type="text" id="approvedBy" required
+                                   style="width:100%;padding:8px;border:2px solid #e0e0e0;border-radius:8px;font-family:'Poppins',sans-serif;">
+                        </div>
+
+                        <div>
+                            <label style="font-size:0.85rem;font-weight:500;">Date <span style="color:#ef4444;">*</span></label>
+                            <input type="date" id="issueDate" required
+                                   style="width:100%;padding:8px;border:2px solid #e0e0e0;border-radius:8px;font-family:'Poppins',sans-serif;">
+                        </div>
+
+                        <div style="grid-column:1 / -1;">
+                            <label style="font-size:0.85rem;font-weight:500;">Remarks</label>
+                            <textarea id="remarks" rows="2" placeholder="Optional notes..."
+                                      style="width:100%;padding:8px;border:2px solid #e0e0e0;border-radius:8px;font-family:'Poppins',sans-serif;"></textarea>
+                        </div>
+                    </div>
+                </div>
+
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="submit" id="submitBtn"
+                            style="padding:12px 24px;background:#ef4444;color:white;border:none;border-radius:10px;cursor:pointer;font-family:'Poppins',sans-serif;font-weight:600;">
+                        📤 Issue Stock
+                    </button>
+                    <button type="button" onclick="loadProducts()"
+                            style="padding:12px 24px;background:#667eea;color:white;border:none;border-radius:10px;cursor:pointer;font-family:'Poppins',sans-serif;font-weight:600;">
+                        🔄 Refresh Products
+                    </button>
+                    <a href="reports-dashboard.html"
+                       style="padding:12px 24px;background:#22c55e;color:white;border:none;border-radius:10px;cursor:pointer;font-family:'Poppins',sans-serif;font-weight:600;text-decoration:none;display:inline-block;">
+                        📄 View Reports
+                    </a>
+                </div>
+            </form>
+        </div>
+    </div>
 </body>
 </html>
